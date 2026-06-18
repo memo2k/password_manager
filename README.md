@@ -22,7 +22,8 @@ ln -s "$PWD/pwman.py" ~/.local/bin/pwman
 
 ```bash
 pwman add github -u alice --url https://github.com   # prompts for the password
-pwman add aws -u admin -g -l 24                       # generate one instead
+pwman add github -u alice --password 'hunter2'        # or set it inline
+pwman add aws -u admin -g -l 24                       # or generate one
 pwman get github                                      # show it
 pwman get github -p                                   # just the password
 pwman list
@@ -32,6 +33,22 @@ pwman generate -l 32 --no-symbols                     # throwaway password
 ```
 
 Entry names are case-insensitive.
+
+## Importing from CSV
+
+Bulk-load entries from a CSV with `app`, `name`, `password` columns (`app`
+becomes the entry name, `name` becomes the username):
+
+```csv
+app,name,password
+github,alice,hunter2
+gmail,bob@example.com,s3cret!
+```
+
+```bash
+pwman import passwords.csv              # skips entries that already exist
+pwman import passwords.csv --overwrite  # replace existing ones instead
+```
 
 ## Where the vault lives
 

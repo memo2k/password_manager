@@ -3,6 +3,7 @@
 
 import argparse
 import base64
+import csv
 import getpass
 import json
 import os
@@ -34,14 +35,13 @@ def write_vault(path, salt, fernet, entries):
         "data": fernet.encrypt(json.dumps(entries).encode()).decode(),
     }
     path.parent.mkdir(parents=True, exist_ok=True)
-    # write to a temp file first so a crash mid-write can't shred the vault
     tmp = path.with_suffix(".tmp")
     tmp.write_text(json.dumps(blob))
     os.replace(tmp, path)
     try:
         path.chmod(0o600)
     except OSError:
-        pass  # windows / weird filesystems, don't care
+        pass
 
 
 def open_vault(path):
@@ -89,6 +89,8 @@ def add(args):
     if args.generate:
         pw = make_password(args.length, not args.no_symbols)
         print("Generated:", pw)
+    elif args.password is not None:
+        pw = args.password
     else:
         pw = getpass.getpass("Password: ")
     entries.append({
@@ -100,6 +102,46 @@ def add(args):
     })
     write_vault(path, salt, fernet, entries)
     print(f"Added '{args.name}'.")
+
+
+def import_csv(args):
+    path = Path(args.vault)
+    salt, fernet, entries = open_vault(path)
+    with open(args.file, newline="", encoding="utf-8") as fh:
+        reader = csv.DictReader(fh)
+        cols = {(c or "").strip().lower() for c in (reader.fieldnames or [])}
+        if not {"app", "name", "password"} <= cols:
+            sys.exit(f"CSV needs app,name,password columns (found: {reader.fieldnames}).")
+        added = updated = skipped = 0
+        for raw in reader:
+            row = {(k or "").strip().lower(): (v or "").strip() for k, v in raw.items()}
+            app = row["app"]
+            if not app:
+                continue  # blank line
+            existing = lookup(entries, app)
+            if existing:
+                if not args.overwrite:
+                    skipped += 1
+                    continue
+                existing["username"] = row["name"]
+                existing["password"] = row["password"]
+                updated += 1
+            else:
+                entries.append({
+                    "name": app,
+                    "username": row["name"],
+                    "password": row["password"],
+                    "url": "",
+                    "notes": "",
+                })
+                added += 1
+    write_vault(path, salt, fernet, entries)
+    msg = f"Imported {added} new"
+    if updated:
+        msg += f", updated {updated}"
+    if skipped:
+        msg += f", skipped {skipped} (already there - pass --overwrite to replace)"
+    print(msg + ".")
 
 
 def get(args):
@@ -180,10 +222,16 @@ def parse_args(argv):
     a.add_argument("-u", "--username")
     a.add_argument("--url")
     a.add_argument("--notes")
+    a.add_argument("--password", help="set this exact password (skips the prompt)")
     a.add_argument("-g", "--generate", action="store_true", help="generate the password")
     a.add_argument("-l", "--length", type=int, default=20)
     a.add_argument("--no-symbols", action="store_true")
     a.set_defaults(func=add)
+
+    imp = sub.add_parser("import", help="bulk import from a CSV (app,name,password)")
+    imp.add_argument("file")
+    imp.add_argument("--overwrite", action="store_true", help="replace entries that already exist")
+    imp.set_defaults(func=import_csv)
 
     g = sub.add_parser("get", help="show an entry")
     g.add_argument("name")
